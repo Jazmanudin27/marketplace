@@ -201,6 +201,9 @@
         <p class="v2-page-subtitle mb-0">Kelola retur barang dari marketplace, inspek fisik gudang, dan buat pesanan pengganti.</p>
     </div>
     <div class="d-flex align-items-center gap-2">
+        <a href="{{ route('v2.retur.scan') }}" class="btn btn-sm btn-primary py-1 px-3 fw-semibold shadow-sm">
+            <i class="bi bi-qr-code-scan me-1"></i> Scan Penerimaan Retur
+        </a>
         <form action="{{ route('v2.retur.sync') }}" method="POST" class="d-inline">
             @csrf
             <button type="submit" class="btn btn-sm btn-v2-secondary py-1 px-3" onclick="this.innerHTML='<span class=\'spinner-border spinner-border-sm me-1\'></span>Menarik Retur...'; this.disabled=true; this.form.submit();">

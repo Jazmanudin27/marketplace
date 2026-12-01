@@ -20,6 +20,450 @@ use Illuminate\Support\Facades\Storage;
 
 class ReturController extends Controller
 {
+    /**
+     * Halaman Scanner Penerimaan Retur Gudang V2.
+     */
+    public function scanIndex(Request $request)
+    {
+        $tenantId = Auth::user()->tenant_id;
+
+        $todayStart = now()->startOfDay();
+        $todayEnd = now()->endOfDay();
+
+        // Retur yang di-scan / di-update hari ini
+        $todayReturns = ReturnOrder::with(['store.channel', 'order.customer', 'checkedBy', 'items.orderItem'])
+            ->where('tenant_id', $tenantId)
+            ->where('is_restocked', true)
+            ->whereBetween('updated_at', [$todayStart, $todayEnd])
+            ->orderByDesc('updated_at')
+            ->limit(20)
+            ->get();
+
+        $todayCount = ReturnOrder::where('tenant_id', $tenantId)
+            ->where('is_restocked', true)
+            ->whereBetween('updated_at', [$todayStart, $todayEnd])
+            ->count();
+
+        $todayGoodCount = ReturnOrder::where('tenant_id', $tenantId)
+            ->where('is_restocked', true)
+            ->where('inspection_status', 'GOOD')
+            ->whereBetween('updated_at', [$todayStart, $todayEnd])
+            ->count();
+
+        $todayDefectiveCount = ReturnOrder::where('tenant_id', $tenantId)
+            ->where('is_restocked', true)
+            ->where('inspection_status', 'DEFECTIVE')
+            ->whereBetween('updated_at', [$todayStart, $todayEnd])
+            ->count();
+
+        $pendingQcCount = ReturnOrder::where('tenant_id', $tenantId)
+            ->where('is_restocked', false)
+            ->count();
+
+        return view('v2.retur.scan', compact(
+            'todayReturns',
+            'todayCount',
+            'todayGoodCount',
+            'todayDefectiveCount',
+            'pendingQcCount'
+        ));
+    }
+
+    /**
+     * Cari retur berdasarkan Resi Retur / Return SN / Resi Pesanan / Invoice (AJAX).
+     */
+    public function scanLookup(Request $request)
+    {
+        $tenantId = Auth::user()->tenant_id;
+        $query = trim($request->input('q', ''));
+
+        if (empty($query)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Silakan masukkan atau scan barcode nomor resi retur / pesanan.'
+            ], 400);
+        }
+
+        // 1. Cari ReturnOrder yang cocok
+        $returnOrder = ReturnOrder::with([
+                'store.channel',
+                'order.customer',
+                'checkedBy',
+                'items.orderItem.marketplaceProduct',
+                'items.orderItem.masterProduct'
+            ])
+            ->where('tenant_id', $tenantId)
+            ->where(function ($q) use ($query) {
+                $q->where('return_tracking_number', $query)
+                  ->orWhere('return_sn', $query)
+                  ->orWhereHas('order', function ($o) use ($query) {
+                      $o->where('tracking_number', $query)
+                        ->orWhere('order_marketplace_id', $query)
+                        ->orWhere('invoice_number', $query)
+                        ->orWhere('package_id', $query);
+                  });
+            })
+            ->first();
+
+        // Fallback partial match jika tidak ketemu exact
+        if (!$returnOrder) {
+            $returnOrder = ReturnOrder::with([
+                    'store.channel',
+                    'order.customer',
+                    'checkedBy',
+                    'items.orderItem.marketplaceProduct',
+                    'items.orderItem.masterProduct'
+                ])
+                ->where('tenant_id', $tenantId)
+                ->where(function ($q) use ($query) {
+                    $q->where('return_tracking_number', 'like', "%{$query}%")
+                      ->orWhere('return_sn', 'like', "%{$query}%")
+                      ->orWhereHas('order', function ($o) use ($query) {
+                          $o->where('tracking_number', 'like', "%{$query}%")
+                            ->orWhere('order_marketplace_id', 'like', "%{$query}%")
+                            ->orWhere('invoice_number', 'like', "%{$query}%");
+                      });
+                })
+                ->first();
+        }
+
+        if ($returnOrder) {
+            $items = [];
+            foreach ($returnOrder->items as $rItem) {
+                $orderItem = $rItem->orderItem;
+                $masterProduct = $orderItem?->masterProduct 
+                    ?? ($orderItem?->marketplaceProduct?->masterProduct ?? null);
+
+                if (!$masterProduct && $orderItem?->master_product_id) {
+                    $masterProduct = MasterProduct::where('tenant_id', $tenantId)->find($orderItem->master_product_id);
+                }
+
+                $productImage = $orderItem?->product_image;
+                if (!$productImage && $masterProduct) {
+                    $productImage = $masterProduct->primary_image_url;
+                }
+
+                $items[] = [
+                    'id' => $rItem->id,
+                    'order_item_id' => $rItem->order_item_id,
+                    'product_name' => $orderItem?->product_name ?? 'Produk Retur',
+                    'sku' => $orderItem?->sku ?: ($masterProduct?->sku ?? '-'),
+                    'quantity' => (int) $rItem->quantity,
+                    'price' => (float) ($orderItem?->price ?? 0),
+                    'product_image' => $productImage ?: asset('images/no-image.png'),
+                    'inspection_status' => $rItem->inspection_status,
+                    'inspection_notes' => $rItem->inspection_notes,
+                    'current_stock' => $masterProduct ? (int)$masterProduct->stock : null,
+                    'master_product_id' => $masterProduct?->id,
+                ];
+            }
+
+            return response()->json([
+                'success' => true,
+                'type' => 'return_order',
+                'data' => [
+                    'id' => $returnOrder->id,
+                    'return_sn' => $returnOrder->return_sn,
+                    'return_tracking_number' => $returnOrder->return_tracking_number ?: '-',
+                    'shipping_provider' => $returnOrder->shipping_provider ?: ($returnOrder->order?->courier ?: '-'),
+                    'status' => $returnOrder->status,
+                    'reason' => $returnOrder->formatted_reason ?: ($returnOrder->reason ?: 'Tidak ada keterangan alasan'),
+                    'raw_reason' => $returnOrder->reason,
+                    'refund_amount' => (float) $returnOrder->refund_amount,
+                    'is_restocked' => (bool) $returnOrder->is_restocked,
+                    'inspection_status' => $returnOrder->inspection_status,
+                    'inspection_notes' => $returnOrder->inspection_notes,
+                    'checked_by_name' => $returnOrder->checkedBy?->name,
+                    'checked_at' => $returnOrder->updated_at ? $returnOrder->updated_at->format('d/m/Y H:i') : null,
+                    'store_name' => $returnOrder->store?->store_name ?? '-',
+                    'channel_code' => $returnOrder->store?->channel?->code ?? 'other',
+                    'channel_name' => $returnOrder->store?->channel?->name ?? 'Marketplace',
+                    'order_marketplace_id' => $returnOrder->order?->order_marketplace_id ?? '-',
+                    'invoice_number' => $returnOrder->order?->invoice_number ?? '-',
+                    'original_tracking_number' => $returnOrder->order?->tracking_number ?? '-',
+                    'buyer_name' => $returnOrder->order?->buyer_name ?? ($returnOrder->order?->customer?->name ?? '-'),
+                    'buyer_phone' => $returnOrder->order?->buyer_phone ?? '-',
+                    'items' => $items,
+                ]
+            ]);
+        }
+
+        // 2. Jika tidak ada di ReturnOrder, cari di Order (Pesanan Asli)
+        $order = Order::with(['items.masterProduct', 'items.marketplaceProduct', 'store.channel', 'customer'])
+            ->where('tenant_id', $tenantId)
+            ->where(function ($q) use ($query) {
+                $q->where('tracking_number', $query)
+                  ->orWhere('invoice_number', $query)
+                  ->orWhere('order_marketplace_id', $query)
+                  ->orWhere('package_id', $query);
+            })
+            ->first();
+
+        if (!$order) {
+            $order = Order::with(['items.masterProduct', 'items.marketplaceProduct', 'store.channel', 'customer'])
+                ->where('tenant_id', $tenantId)
+                ->where(function ($q) use ($query) {
+                    $q->where('tracking_number', 'like', "%{$query}%")
+                      ->orWhere('invoice_number', 'like', "%{$query}%")
+                      ->orWhere('order_marketplace_id', 'like', "%{$query}%");
+                })
+                ->first();
+        }
+
+        if ($order) {
+            $items = [];
+            foreach ($order->items as $item) {
+                $masterProduct = $item->masterProduct 
+                    ?? ($item->marketplaceProduct?->masterProduct ?? null);
+
+                $productImage = $item->product_image;
+                if (!$productImage && $masterProduct) {
+                    $productImage = $masterProduct->primary_image_url;
+                }
+
+                $items[] = [
+                    'id' => $item->id,
+                    'order_item_id' => $item->id,
+                    'product_name' => $item->product_name,
+                    'sku' => $item->sku ?: ($masterProduct?->sku ?? '-'),
+                    'quantity' => (int) $item->quantity,
+                    'price' => (float) $item->price,
+                    'product_image' => $productImage ?: asset('images/no-image.png'),
+                    'current_stock' => $masterProduct ? (int)$masterProduct->stock : null,
+                    'master_product_id' => $masterProduct?->id,
+                ];
+            }
+
+            return response()->json([
+                'success' => true,
+                'type' => 'order_only',
+                'data' => [
+                    'order_id' => $order->id,
+                    'order_marketplace_id' => $order->order_marketplace_id ?: '-',
+                    'invoice_number' => $order->invoice_number ?: '-',
+                    'original_tracking_number' => $order->tracking_number ?: '-',
+                    'scanned_tracking' => $query,
+                    'store_name' => $order->store?->store_name ?? '-',
+                    'channel_code' => $order->store?->channel?->code ?? 'other',
+                    'channel_name' => $order->store?->channel?->name ?? 'Marketplace',
+                    'buyer_name' => $order->buyer_name ?? ($order->customer?->name ?? '-'),
+                    'buyer_phone' => $order->buyer_phone ?? '-',
+                    'total_amount' => (float) $order->total_amount,
+                    'items' => $items,
+                ],
+                'message' => 'Pesanan ditemukan di sistem, namun data retur belum ditarik dari marketplace. Anda dapat langsung membuat penerimaan retur.'
+            ]);
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => "Data tidak ditemukan untuk barcode: '{$query}'. Pastikan resi retur atau no. pesanan sudah sesuai."
+        ], 404);
+    }
+
+    /**
+     * Proses Penerimaan Retur dari Hasil Scan (AJAX).
+     */
+    public function scanProcess(Request $request)
+    {
+        $tenantId = Auth::user()->tenant_id;
+
+        $request->validate([
+            'return_order_id' => 'required|integer',
+            'overall_status'  => 'required|in:GOOD,DEFECTIVE,MIXED',
+            'notes'           => 'nullable|string|max:1000',
+            'items'           => 'required|array',
+            'items.*.status'  => 'required|in:GOOD,DEFECTIVE',
+            'items.*.notes'   => 'nullable|string|max:1000',
+        ]);
+
+        $returnOrder = ReturnOrder::where('tenant_id', $tenantId)->findOrFail($request->return_order_id);
+
+        try {
+            DB::transaction(function () use ($request, $returnOrder, $tenantId) {
+                $retOrder = ReturnOrder::where('tenant_id', $tenantId)
+                    ->lockForUpdate()
+                    ->findOrFail($returnOrder->id);
+
+                $retOrder->load(['items.orderItem.marketplaceProduct', 'items.orderItem.masterProduct']);
+                $itemsInput = $request->input('items', []);
+                $hasGood = false;
+                $hasDefective = false;
+
+                foreach ($retOrder->items as $rItem) {
+                    $itemData = $itemsInput[$rItem->id] ?? null;
+                    $status = $itemData['status'] ?? $request->input('overall_status');
+                    if ($status === 'MIXED') {
+                        $status = 'GOOD';
+                    }
+                    $notes = $itemData['notes'] ?? $request->input('notes');
+
+                    if ($status === 'GOOD') {
+                        $hasGood = true;
+                    } else {
+                        $hasDefective = true;
+                    }
+
+                    $rItem->update([
+                        'inspection_status' => $status,
+                        'inspection_notes'  => $notes,
+                    ]);
+
+                    // Jika kondisi LAYAK JUAL (GOOD) dan sebelumnya BELUM pernah di-restock
+                    if ($status === 'GOOD' && !$retOrder->is_restocked) {
+                        $masterProduct = null;
+                        if ($rItem->orderItem) {
+                            $masterProduct = $rItem->orderItem->masterProduct 
+                                ?? ($rItem->orderItem->marketplaceProduct->masterProduct ?? null);
+
+                            if (!$masterProduct && $rItem->orderItem->master_product_id) {
+                                $masterProduct = MasterProduct::where('tenant_id', $tenantId)->find($rItem->orderItem->master_product_id);
+                            }
+                            if (!$masterProduct && $rItem->orderItem->marketplace_product_id) {
+                                $mp = MarketplaceProduct::where('tenant_id', $tenantId)->find($rItem->orderItem->marketplace_product_id);
+                                if ($mp && $mp->master_product_id) {
+                                    $masterProduct = MasterProduct::where('tenant_id', $tenantId)->find($mp->master_product_id);
+                                }
+                            }
+                        }
+
+                        if ($masterProduct) {
+                            $masterProduct->recordStockMovement(
+                                (int)$rItem->quantity,
+                                'in',
+                                'Terima Retur Scan (Layak Jual): ' . $retOrder->return_sn . ($notes ? ' - ' . $notes : ''),
+                                Auth::id()
+                            );
+                        }
+                    }
+                }
+
+                $calculatedOverall = ($hasGood && !$hasDefective) ? 'GOOD' : (($hasDefective && !$hasGood) ? 'DEFECTIVE' : 'GOOD');
+
+                $retOrder->update([
+                    'is_restocked'      => true,
+                    'inspection_status' => $calculatedOverall,
+                    'inspection_notes'  => $request->input('notes'),
+                    'checked_by'        => Auth::id(),
+                    'status'            => in_array($retOrder->status, ['CLOSED', 'COMPLETED']) ? $retOrder->status : 'COMPLETED',
+                ]);
+            });
+
+            $returnOrder->refresh()->load(['store.channel', 'checkedBy']);
+
+            return response()->json([
+                'success' => true,
+                'message' => "Penerimaan retur {$returnOrder->return_sn} berhasil dicatat (" . ($returnOrder->inspection_status === 'GOOD' ? 'Stok produk bertambah' : 'Kondisi rusak/afkir') . ").",
+                'data' => [
+                    'id'                     => $returnOrder->id,
+                    'return_sn'              => $returnOrder->return_sn,
+                    'return_tracking_number' => $returnOrder->return_tracking_number,
+                    'inspection_status'      => $returnOrder->inspection_status,
+                    'store_name'             => $returnOrder->store?->store_name ?? '-',
+                    'checked_by_name'        => Auth::user()->name,
+                    'checked_at'             => now()->format('H:i:s'),
+                ]
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal memproses penerimaan retur: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Buat Retur Manual dari Scan Pesanan Asli (AJAX).
+     */
+    public function scanCreateManual(Request $request)
+    {
+        $tenantId = Auth::user()->tenant_id;
+
+        $request->validate([
+            'order_id'               => 'required|integer',
+            'condition'              => 'required|in:GOOD,DEFECTIVE',
+            'notes'                  => 'nullable|string|max:1000',
+            'return_tracking_number' => 'nullable|string|max:100',
+        ]);
+
+        $order = Order::with('items')->where('tenant_id', $tenantId)->findOrFail($request->order_id);
+
+        try {
+            $retOrder = DB::transaction(function () use ($request, $order, $tenantId) {
+                $uniqueCode = substr(preg_replace('/[^A-Za-z0-9]/', '', $order->order_marketplace_id ?: $order->invoice_number), -6);
+                $returnSn = 'RET-' . date('Ymd') . '-' . ($uniqueCode ?: rand(1000, 9999));
+
+                $suffix = 1;
+                while (ReturnOrder::where('tenant_id', $tenantId)->where('return_sn', $returnSn)->exists()) {
+                    $returnSn = 'RET-' . date('Ymd') . '-' . ($uniqueCode ?: rand(1000, 9999)) . '-' . $suffix++;
+                }
+
+                $returnOrder = ReturnOrder::create([
+                    'tenant_id'              => $tenantId,
+                    'store_id'               => $order->store_id,
+                    'order_id'               => $order->id,
+                    'return_sn'              => $returnSn,
+                    'return_tracking_number' => $request->return_tracking_number ?: ($order->tracking_number ?: $returnSn),
+                    'shipping_provider'      => $order->courier ?: 'Manual Retur',
+                    'reason'                 => 'Retur Manual Gudang (' . ($request->notes ?: 'Diterima di gudang') . ')',
+                    'status'                 => 'COMPLETED',
+                    'refund_amount'          => $order->total_amount,
+                    'is_restocked'           => true,
+                    'inspection_status'      => $request->condition,
+                    'inspection_notes'       => $request->notes,
+                    'checked_by'             => Auth::id(),
+                ]);
+
+                foreach ($order->items as $oItem) {
+                    ReturnOrderItem::create([
+                        'return_order_id'   => $returnOrder->id,
+                        'order_item_id'     => $oItem->id,
+                        'quantity'          => $oItem->quantity,
+                        'inspection_status' => $request->condition,
+                        'inspection_notes'  => $request->notes,
+                    ]);
+
+                    if ($request->condition === 'GOOD') {
+                        $masterProduct = $oItem->masterProduct 
+                            ?? ($oItem->marketplaceProduct?->masterProduct ?? null);
+
+                        if ($masterProduct) {
+                            $masterProduct->recordStockMovement(
+                                (int)$oItem->quantity,
+                                'in',
+                                'Terima Retur Manual (Layak Jual): ' . $returnSn . ($request->notes ? ' - ' . $request->notes : ''),
+                                Auth::id()
+                            );
+                        }
+                    }
+                }
+
+                return $returnOrder;
+            });
+
+            $retOrder->load(['store.channel', 'checkedBy']);
+
+            return response()->json([
+                'success' => true,
+                'message' => "Retur manual {$retOrder->return_sn} berhasil dibuat dan diterima (" . ($request->condition === 'GOOD' ? 'Stok otomatis bertambah' : 'Kondisi rusak') . ").",
+                'data' => [
+                    'id'                     => $retOrder->id,
+                    'return_sn'              => $retOrder->return_sn,
+                    'return_tracking_number' => $retOrder->return_tracking_number,
+                    'inspection_status'      => $retOrder->inspection_status,
+                    'store_name'             => $retOrder->store?->store_name ?? '-',
+                    'checked_by_name'        => Auth::user()->name,
+                    'checked_at'             => now()->format('H:i:s'),
+                ]
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal membuat retur manual: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
     public function index(Request $request)
     {
         $tenantId = Auth::user()->tenant_id;

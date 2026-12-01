@@ -145,9 +145,14 @@
                         <span>Dropship</span>
                     </a>
                     <a href="{{ Route::has('v2.retur.index') ? route('v2.retur.index') : (Route::has('returns.index') ? route('returns.index') : url('/returns')) }}"
-                        class="v2-submenu-link {{ request()->is('v2/retur*') || request()->is('returns*') ? 'active' : '' }}">
+                        class="v2-submenu-link {{ (request()->is('v2/retur*') && !request()->routeIs('v2.retur.scan')) || request()->is('returns*') ? 'active' : '' }}">
                         <i class="bi bi-arrow-counterclockwise text-warning me-1.5"></i>
                         <span>Pesanan Retur</span>
+                    </a>
+                    <a href="{{ route('v2.retur.scan') }}"
+                        class="v2-submenu-link {{ request()->routeIs('v2.retur.scan') ? 'active' : '' }}">
+                        <i class="bi bi-qr-code-scan text-success me-1.5"></i>
+                        <span>Scan Retur</span>
                     </a>
                     <a href="{{ route('v2.spk.index') }}"
                         class="v2-submenu-link {{ request()->is('v2/spk*') || request()->is('spks*') || request()->routeIs('v2.spk.*') ? 'active' : '' }}">

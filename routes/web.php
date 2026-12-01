@@ -271,6 +271,10 @@ Route::middleware('auth')->group(function () {
         });
 
         // Pesanan Retur V2
+        Route::get('/retur/scan', [\App\Http\Controllers\V2\ReturController::class, 'scanIndex'])->name('retur.scan');
+        Route::get('/retur/scan/lookup', [\App\Http\Controllers\V2\ReturController::class, 'scanLookup'])->name('retur.scan_lookup');
+        Route::post('/retur/scan/process', [\App\Http\Controllers\V2\ReturController::class, 'scanProcess'])->name('retur.scan_process');
+        Route::post('/retur/scan/create-manual', [\App\Http\Controllers\V2\ReturController::class, 'scanCreateManual'])->name('retur.scan_create_manual');
         Route::get('/retur', [\App\Http\Controllers\V2\ReturController::class, 'index'])->name('retur.index');
         Route::get('/retur/export', [\App\Http\Controllers\V2\ReturController::class, 'export'])->name('retur.export');
         Route::post('/retur/sync', [\App\Http\Controllers\V2\ReturController::class, 'sync'])->name('retur.sync');
