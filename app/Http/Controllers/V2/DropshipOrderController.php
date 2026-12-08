@@ -218,12 +218,7 @@ class DropshipOrderController extends Controller
 
         $orderNumber = DropshipOrder::generateOrderNumber($defaultChannel);
 
-        $products = MasterProduct::where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->nonBundle()
-            ->orderBy('name')
-            ->limit(500)
-            ->get(['id', 'sku', 'name', 'stock', 'price', 'cost_price', 'lazada_price', 'lazada_dropship_price', 'shopee_dropship_price']);
+        $products = collect();
 
         $bankAccounts = BankAccount::where('tenant_id', $tenantId)
             ->where('is_active', true)
@@ -331,7 +326,7 @@ class DropshipOrderController extends Controller
                     DropshipOrderPayment::create([
                         'tenant_id'           => $tenantId,
                         'dropship_order_id'   => $order->id,
-                        'payment_number'      => DropshipOrderPayment::generatePaymentNumber(),
+                        'payment_number'      => DropshipOrderPayment::generatePaymentNumber($tenantId),
                         'payment_date'        => $request->order_date,
                         'amount'              => $paidAmount,
                         'payment_method'      => $request->input('payment_method', 'tunai'),
@@ -388,12 +383,7 @@ class DropshipOrderController extends Controller
             ->where('tenant_id', $tenantId)
             ->findOrFail($id);
 
-        $products = MasterProduct::where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->nonBundle()
-            ->orderBy('name')
-            ->limit(500)
-            ->get(['id', 'sku', 'name', 'stock', 'price', 'cost_price', 'lazada_price', 'lazada_dropship_price', 'shopee_dropship_price']);
+        $products = collect();
 
         return view('v2.marketing.dropship.edit', compact('order', 'products'));
     }
@@ -626,51 +616,67 @@ class DropshipOrderController extends Controller
     }
 
     /**
-     * AJAX Search Produk untuk Form Dropship.
+     * AJAX Search Produk untuk Form Dropship (Select2 Infinite Scroll, semua produk termasuk bundle).
      */
     public function searchProducts(Request $request)
     {
         $tenantId = Auth::user()->tenant_id;
         $search   = trim($request->input('q', ''));
+        $page     = max(1, (int) $request->input('page', 1));
+        $perPage  = 30;
 
         $query = MasterProduct::where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->nonBundle();
+            ->where(function ($q) {
+                $q->where('is_active', true)
+                  ->orWhereNull('is_active');
+            });
 
         if (!empty($search)) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', '%' . $search . '%')
-                  ->orWhere('sku', 'like', '%' . $search . '%')
-                  ->orWhere('sku_induk', 'like', '%' . $search . '%');
-            });
+            $terms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY);
+            foreach ($terms as $term) {
+                $query->where(function ($q) use ($term) {
+                    $q->where('name', 'like', '%' . $term . '%')
+                      ->orWhere('sku', 'like', '%' . $term . '%')
+                      ->orWhere('sku_induk', 'like', '%' . $term . '%');
+                });
+            }
         }
 
         $channel = $request->input('channel_type', 'dropship');
 
-        $products = $query->select(['id', 'sku', 'name', 'stock', 'cost_price', 'price', 'lazada_price', 'lazada_dropship_price', 'shopee_dropship_price'])
+        $total    = (clone $query)->count();
+        $products = $query->select(['id', 'sku', 'name', 'stock', 'cost_price', 'price', 'lazada_price', 'lazada_dropship_price', 'shopee_dropship_price', 'is_bundle'])
             ->orderBy('name')
-            ->limit(30)
+            ->skip(($page - 1) * $perPage)
+            ->take($perPage)
             ->get();
 
         $results = $products->map(function ($p) use ($channel) {
-            $price = (float) $p->price;
-            if ($channel === 'lazada') {
-                $price = (float) ($p->lazada_dropship_price ?: ($p->lazada_price ?: $p->price));
-            } else {
-                $price = (float) ($p->shopee_dropship_price ?: $p->price);
-            }
+            $basePrice   = (float) $p->price;
+            $lazadaPrice = (float) ($p->lazada_dropship_price ?: ($p->lazada_price ?: $basePrice));
+            $shopeePrice = (float) ($p->shopee_dropship_price ?: $basePrice);
+            $activePrice = ($channel === 'lazada') ? $lazadaPrice : $shopeePrice;
+            $bundleTag   = $p->is_bundle ? ' [SET]' : '';
 
             return [
-                'id'         => $p->id,
-                'text'       => '[' . $p->sku . '] ' . $p->name . ' (Stok: ' . number_format($p->stock) . ' | Rp ' . number_format($price, 0, ',', '.') . ')',
-                'sku'        => $p->sku,
-                'name'       => $p->name,
-                'cost_price' => (float) $p->cost_price,
-                'price'      => $price,
-                'stock'      => (int) $p->stock,
+                'id'           => $p->id,
+                'text'         => '[' . $p->sku . '] ' . $p->name . $bundleTag . ' (Stok: ' . number_format($p->stock) . ' | Rp ' . number_format($activePrice, 0, ',', '.') . ')',
+                'sku'          => $p->sku,
+                'name'         => $p->name,
+                'cost_price'   => (float) $p->cost_price,
+                'price'        => $basePrice,
+                'lazada_price' => $lazadaPrice,
+                'shopee_price' => $shopeePrice,
+                'active_price' => $activePrice,
+                'stock'        => (int) $p->stock,
             ];
         });
 
-        return response()->json(['results' => $results]);
+        return response()->json([
+            'results'    => $results,
+            'pagination' => [
+                'more' => ($page * $perPage) < $total,
+            ],
+        ]);
     }
 }

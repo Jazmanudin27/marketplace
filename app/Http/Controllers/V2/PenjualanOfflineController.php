@@ -341,13 +341,32 @@ class PenjualanOfflineController extends Controller
                 if (isset($item['unit_price'])) {
                     $input['items'][$k]['unit_price'] = (float) preg_replace('/[^0-9]/', '', (string) $item['unit_price']);
                 }
+                if (isset($item['quantity'])) {
+                    $input['items'][$k]['quantity'] = (int) preg_replace('/[^0-9]/', '', (string) $item['quantity']);
+                }
             }
         }
         $request->merge($input);
 
-        $controller = new \App\Http\Controllers\OfflineSaleController();
-        $controller->store($request);
-        return redirect()->route('v2.penjualan_offline.index')->with('success', 'Transaksi Penjualan Offline (POS) berhasil disimpan!');
+        try {
+            $controller = new \App\Http\Controllers\OfflineSaleController();
+            $response = $controller->store($request);
+
+            // Jika OfflineSaleController mengembalikan redirect error / validasi, teruskan langsung (jangan tampilkan notif sukses palsu)
+            if ($response instanceof \Illuminate\Http\RedirectResponse) {
+                $session = $response->getSession();
+                if ($session && ($session->has('errors') || $session->has('error'))) {
+                    return $response;
+                }
+            }
+
+            return redirect()->route('v2.penjualan_offline.index')
+                ->with('success', 'Transaksi Penjualan Offline (POS) berhasil disimpan!');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', $e->getMessage() ?: 'Gagal menyimpan transaksi penjualan offline.');
+        }
     }
 
     /**
@@ -482,11 +501,24 @@ class PenjualanOfflineController extends Controller
         $tenantId = Auth::user()->tenant_id;
         $offlineSale = OfflineSale::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $controller = new \App\Http\Controllers\OfflineSaleController();
-        $controller->update($request, $offlineSale);
+        try {
+            $controller = new \App\Http\Controllers\OfflineSaleController();
+            $response = $controller->update($request, $offlineSale);
 
-        return redirect()->route('v2.penjualan_offline.show', $offlineSale->id)
-            ->with('success', "Transaksi #{$offlineSale->sale_number} berhasil diperbarui.");
+            if ($response instanceof \Illuminate\Http\RedirectResponse) {
+                $session = $response->getSession();
+                if ($session && ($session->has('errors') || $session->has('error'))) {
+                    return $response;
+                }
+            }
+
+            return redirect()->route('v2.penjualan_offline.show', $offlineSale->id)
+                ->with('success', "Transaksi #{$offlineSale->sale_number} berhasil diperbarui.");
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', $e->getMessage() ?: 'Gagal memperbarui transaksi penjualan offline.');
+        }
     }
 
     /**

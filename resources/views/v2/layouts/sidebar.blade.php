@@ -7,9 +7,11 @@
 <aside class="v2-sidebar" id="v2Sidebar">
     <!-- Sidebar Brand Header -->
     <div class="v2-sidebar-brand d-flex align-items-center gap-2">
-        <img src="{{ asset('images/logos/ruang-market.png') }}" alt="Ruang Market" class="rounded-2 shadow-sm" style="width: 34px; height: 34px; object-fit: contain; background: #ffffff; padding: 2px;">
+        <img src="{{ asset('images/logos/ruang-market.png') }}" alt="Ruang Market" class="rounded-2 shadow-sm"
+            style="width: 34px; height: 34px; object-fit: contain; background: #ffffff; padding: 2px;">
         <div>
-            <div class="v2-brand-name fw-bold" style="letter-spacing: -0.3px;">RUANG <span class="text-primary" style="font-size: 0.75rem;">MARKET</span></div>
+            <div class="v2-brand-name fw-bold" style="letter-spacing: -0.3px;">RUANG <span class="text-primary"
+                    style="font-size: 0.75rem;">MARKET</span></div>
             <div class="v2-brand-subtitle">Ruang Market ERP V2</div>
         </div>
     </div>
@@ -164,12 +166,16 @@
                         <i class="bi bi-file-earmark-bar-graph text-info me-1.5"></i>
                         <span>Laporan</span>
                     </a>
-                    @if (!\Illuminate\Support\Facades\Gate::has('v2.target_komisi.index') || auth()->user()->can('v2.target_komisi.index') || auth()->user()->isSuperAdmin() || in_array(auth()->user()->role ?? '', ['admin', 'owner']))
-                    <a href="{{ Route::has('v2.target_komisi.index') ? route('v2.target_komisi.index') : (Route::has('marketing.teams.index') ? route('marketing.teams.index') : url('/v2/target-komisi')) }}"
-                        class="v2-submenu-link {{ request()->is('v2/target-komisi*') || request()->routeIs('v2.target_komisi.*') || request()->is('marketing/teams*') || request()->routeIs('marketing.teams.*') ? 'active' : '' }}">
-                        <i class="bi bi-bullseye text-warning me-1.5"></i>
-                        <span>Target Komisi</span>
-                    </a>
+                    @if (
+                        !\Illuminate\Support\Facades\Gate::has('v2.target_komisi.index') ||
+                            auth()->user()->can('v2.target_komisi.index') ||
+                            auth()->user()->isSuperAdmin() ||
+                            in_array(auth()->user()->role ?? '', ['admin', 'owner']))
+                        <a href="{{ Route::has('v2.target_komisi.index') ? route('v2.target_komisi.index') : (Route::has('marketing.teams.index') ? route('marketing.teams.index') : url('/v2/target-komisi')) }}"
+                            class="v2-submenu-link {{ request()->is('v2/target-komisi*') || request()->routeIs('v2.target_komisi.*') || request()->is('marketing/teams*') || request()->routeIs('marketing.teams.*') ? 'active' : '' }}">
+                            <i class="bi bi-bullseye text-warning me-1.5"></i>
+                            <span>Target Komisi</span>
+                        </a>
                     @endif
                 </div>
             </div>
@@ -240,9 +246,10 @@
                             return \App\Models\MasterProduct::where('tenant_id', auth()->user()->tenant_id)
                                 ->where('stock', '<', 10)
                                 ->count();
-                        }
+                        },
                     );
-                } catch (\Throwable $e) {}
+                } catch (\Throwable $e) {
+                }
             }
         @endphp
         <div class="v2-nav-item v2-nav-dropdown {{ $isGudangJadiActive ? 'show' : '' }}">
@@ -255,8 +262,9 @@
                     <span>Gudang Jadi</span>
                 </div>
                 <div class="d-flex align-items-center gap-1.5 ms-auto">
-                    @if($lowStockAlertCount > 0)
-                        <span class="badge bg-danger rounded-pill px-1.5 py-0.5" style="font-size: 0.6rem;" title="{{ $lowStockAlertCount }} Produk Stok < 10">{{ $lowStockAlertCount }}</span>
+                    @if ($lowStockAlertCount > 0)
+                        <span class="badge bg-danger rounded-pill px-1.5 py-0.5" style="font-size: 0.6rem;"
+                            title="{{ $lowStockAlertCount }} Produk Stok < 10">{{ $lowStockAlertCount }}</span>
                     @endif
                     <i class="bi bi-chevron-down v2-dropdown-arrow" style="font-size: 0.65rem;"></i>
                 </div>
@@ -279,8 +287,10 @@
                             <i class="bi bi-boxes text-info me-1"></i>
                             <span>Stok Barang</span>
                         </div>
-                        @if($lowStockAlertCount > 0)
-                            <span class="badge bg-danger rounded-pill px-1.5 py-0.5 ms-auto" style="font-size: 0.62rem;" title="{{ $lowStockAlertCount }} Produk Stok < 10">{{ $lowStockAlertCount }}</span>
+                        @if ($lowStockAlertCount > 0)
+                            <span class="badge bg-danger rounded-pill px-1.5 py-0.5 ms-auto"
+                                style="font-size: 0.62rem;"
+                                title="{{ $lowStockAlertCount }} Produk Stok < 10">{{ $lowStockAlertCount }}</span>
                         @endif
                     </a>
                     <a href="{{ route('v2.laporan_gudang.index') }}"
@@ -294,9 +304,7 @@
 
         <!-- Titipan Barang -->
         @php
-            $isTitipanActive =
-                request()->is('v2/titipan*') ||
-                request()->is('supplier-consignments*');
+            $isTitipanActive = request()->is('v2/titipan*') || request()->is('supplier-consignments*');
         @endphp
         <div class="v2-nav-item v2-nav-dropdown {{ $isTitipanActive ? 'show' : '' }}">
             <a href="javascript:void(0)"
@@ -407,7 +415,8 @@
                 {{ strtoupper(substr($user->name ?? 'A', 0, 2)) }}
             </div>
             <div class="overflow-hidden">
-                <div class="v2-user-name" title="{{ $user->name ?? 'User' }}">{{ $user->name ?? 'User Admin' }}</div>
+                <div class="v2-user-name" title="{{ $user->name ?? 'User' }}">{{ $user->name ?? 'User Admin' }}
+                </div>
                 <div class="v2-user-role text-truncate">{{ $user->email ?? 'admin@erp.com' }}</div>
             </div>
         </div>

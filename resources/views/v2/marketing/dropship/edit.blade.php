@@ -158,40 +158,57 @@
 
 @push('scripts')
 <script>
-    const masterProducts = @json($products);
-    const existingItems  = @json($order->items);
+    const searchProductsUrl = @json(route('v2.dropship.search_products'));
+    const existingItems     = @json($order->items);
     let rowIndex = 0;
 
-    function addRowItem(productId = null, qty = 1, price = null) {
+    function addRowItem(existingItem = null) {
         rowIndex++;
+        const currentRowIdx = rowIndex;
         const tbody = document.getElementById('itemsTableBody');
 
         const tr = document.createElement('tr');
-        tr.id = 'row_' + rowIndex;
+        tr.id = 'row_' + currentRowIdx;
 
-        let optionsHtml = '<option value="">-- Pilih Produk Master --</option>';
-        masterProducts.forEach(p => {
-            const isSelected = (productId && p.id == productId) ? 'selected' : '';
-            optionsHtml += `<option value="${p.id}" ${isSelected} data-price="${p.price}" data-lazada-price="${p.lazada_dropship_price || p.lazada_price || p.price}" data-shopee-price="${p.shopee_dropship_price || p.price}" data-stock="${p.stock}">[${p.sku}] ${p.name} (Stok: ${p.stock})</option>`;
-        });
+        const productId = existingItem ? existingItem.master_product_id : null;
+        const qty       = existingItem ? existingItem.quantity : 1;
+        const unitPrice = existingItem ? existingItem.unit_price : 0;
+
+        let optionsHtml = '<option value="">-- Ketik SKU atau Nama Produk --</option>';
+        if (existingItem && productId) {
+            const mp = existingItem.master_product || {};
+            const sku   = mp.sku || existingItem.sku || '-';
+            const name  = mp.name || existingItem.product_name || 'Produk';
+            const stock = (mp.stock !== undefined && mp.stock !== null) ? mp.stock : '-';
+            const basePrice   = parseFloat(mp.price || unitPrice || 0);
+            const lazadaPrice = parseFloat(mp.lazada_dropship_price || mp.lazada_price || basePrice);
+            const shopeePrice = parseFloat(mp.shopee_dropship_price || basePrice);
+
+            tr.dataset.price       = basePrice;
+            tr.dataset.lazadaPrice = lazadaPrice;
+            tr.dataset.shopeePrice = shopeePrice;
+
+            const safeLabel = `[${sku}] ${name} (Stok: ${stock})`.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            optionsHtml += `<option value="${productId}" selected>${safeLabel}</option>`;
+        }
 
         tr.innerHTML = `
             <td class="p-2">
-                <select name="items[${rowIndex}][master_product_id]" class="form-select form-select-sm item-product-select select2-item" onchange="onProductSelect(${rowIndex}, this)" required>
+                <select name="items[${currentRowIdx}][master_product_id]" class="form-select form-select-sm item-product-select" required>
                     ${optionsHtml}
                 </select>
             </td>
             <td class="p-2 text-center">
-                <input type="number" name="items[${rowIndex}][quantity]" class="form-control form-control-sm text-center item-qty" value="${qty}" min="1" oninput="calculateSubtotal(${rowIndex})" required>
+                <input type="number" name="items[${currentRowIdx}][quantity]" class="form-control form-control-sm text-center item-qty" value="${qty}" min="1" oninput="calculateSubtotal(${currentRowIdx})" required>
             </td>
             <td class="p-2 text-end">
-                <input type="number" name="items[${rowIndex}][unit_price]" class="form-control form-control-sm text-end font-monospace item-price" value="${price !== null ? price : 0}" min="0" step="100" oninput="calculateSubtotal(${rowIndex})" required>
+                <input type="number" name="items[${currentRowIdx}][unit_price]" class="form-control form-control-sm text-end font-monospace item-price" value="${Math.round(unitPrice)}" min="0" step="100" oninput="calculateSubtotal(${currentRowIdx})" required>
             </td>
-            <td class="p-2 text-end font-monospace fw-bold text-success item-subtotal" id="subtotal_${rowIndex}" style="font-size:0.88rem;">
+            <td class="p-2 text-end font-monospace fw-bold text-success item-subtotal" id="subtotal_${currentRowIdx}" style="font-size:0.88rem;">
                 Rp 0
             </td>
             <td class="p-2 text-center">
-                <button type="button" class="btn btn-xs btn-outline-danger py-1 px-1.5 rounded" title="Hapus Baris" onclick="removeRowItem(${rowIndex})">
+                <button type="button" class="btn btn-xs btn-outline-danger py-1 px-1.5 rounded" title="Hapus Baris" onclick="removeRowItem(${currentRowIdx})">
                     <i class="bi bi-trash"></i>
                 </button>
             </td>
@@ -199,26 +216,45 @@
 
         tbody.appendChild(tr);
 
-        if (window.initV2Select2) {
-            window.initV2Select2(tr);
-        } else if (typeof jQuery !== 'undefined' && jQuery.fn.select2) {
-            $(tr).find('.item-product-select').select2({
+        const selectElem = tr.querySelector('.item-product-select');
+        if (typeof jQuery !== 'undefined' && jQuery.fn.select2) {
+            $(selectElem).select2({
                 theme: 'bootstrap-5',
                 width: '100%',
-                placeholder: '-- Pilih Produk Master --'
+                placeholder: '-- Ketik SKU atau Nama Produk --',
+                allowClear: true,
+                ajax: {
+                    url: searchProductsUrl,
+                    dataType: 'json',
+                    delay: 250,
+                    data: function(params) {
+                        return {
+                            q: params.term || '',
+                            page: params.page || 1,
+                            channel_type: document.getElementById('channel_type')?.value || 'dropship'
+                        };
+                    },
+                    processResults: function(data) {
+                        return {
+                            results: data.results || [],
+                            pagination: data.pagination || { more: false }
+                        };
+                    },
+                    cache: true
+                }
+            }).on('select2:select', function(e) {
+                onProductSelect(currentRowIdx, selectElem, e.params.data);
+            }).on('select2:clear', function() {
+                delete tr.dataset.price;
+                delete tr.dataset.lazadaPrice;
+                delete tr.dataset.shopeePrice;
+                const priceInput = tr.querySelector('.item-price');
+                if (priceInput) priceInput.value = 0;
+                calculateSubtotal(currentRowIdx);
             });
         }
 
-        const selectElem = tr.querySelector('.item-product-select');
-        const handleProductChange = function() {
-            onProductSelect(rowIndex, selectElem);
-        };
-        selectElem.addEventListener('change', handleProductChange);
-        if (typeof jQuery !== 'undefined') {
-            $(selectElem).on('select2:select change', handleProductChange);
-        }
-
-        calculateSubtotal(rowIndex);
+        calculateSubtotal(currentRowIdx);
     }
 
     function removeRowItem(idx) {
@@ -233,42 +269,46 @@
         }
     }
 
-    function onProductSelect(idx, selectElem) {
-        const selectedOpt = selectElem.options[selectElem.selectedIndex];
-        if (!selectedOpt || !selectedOpt.value) return;
-
-        const channel = document.getElementById('channel_type').value;
-        let price = parseFloat(selectedOpt.dataset.price || 0);
-
-        if (channel === 'lazada') {
-            price = parseFloat(selectedOpt.dataset.lazadaPrice || price);
-        } else {
-            price = parseFloat(selectedOpt.dataset.shopeePrice || price);
-        }
-
+    function onProductSelect(idx, selectElem, selectedData = null) {
         const tr = document.getElementById('row_' + idx);
-        if (tr) {
-            const priceInput = tr.querySelector('.item-price');
-            if (priceInput) {
-                priceInput.value = Math.round(price);
-            }
-            calculateSubtotal(idx);
+        if (!tr) return;
+
+        const channel = document.getElementById('channel_type')?.value || 'dropship';
+        let basePrice = 0, lazadaPrice = 0, shopeePrice = 0;
+
+        if (selectedData) {
+            basePrice   = parseFloat(selectedData.price || 0);
+            lazadaPrice = parseFloat(selectedData.lazada_price || basePrice);
+            shopeePrice = parseFloat(selectedData.shopee_price || basePrice);
+
+            tr.dataset.price       = basePrice;
+            tr.dataset.lazadaPrice = lazadaPrice;
+            tr.dataset.shopeePrice = shopeePrice;
+        } else {
+            basePrice   = parseFloat(tr.dataset.price || 0);
+            lazadaPrice = parseFloat(tr.dataset.lazadaPrice || basePrice);
+            shopeePrice = parseFloat(tr.dataset.shopeePrice || basePrice);
         }
+
+        const price = (channel === 'lazada') ? lazadaPrice : shopeePrice;
+        const priceInput = tr.querySelector('.item-price');
+        if (priceInput) {
+            priceInput.value = Math.round(price);
+        }
+        calculateSubtotal(idx);
     }
 
     function onChannelChange(channel) {
         document.querySelectorAll('#itemsTableBody tr').forEach(tr => {
             const select = tr.querySelector('.item-product-select');
             if (select && select.value) {
-                const opt = select.options[select.selectedIndex];
-                let price = parseFloat(opt.dataset.price || 0);
-                if (channel === 'lazada') {
-                    price = parseFloat(opt.dataset.lazadaPrice || price);
-                } else {
-                    price = parseFloat(opt.dataset.shopeePrice || price);
-                }
+                const basePrice   = parseFloat(tr.dataset.price || 0);
+                const lazadaPrice = parseFloat(tr.dataset.lazadaPrice || basePrice);
+                const shopeePrice = parseFloat(tr.dataset.shopeePrice || basePrice);
+                const price       = (channel === 'lazada') ? lazadaPrice : shopeePrice;
+
                 const priceInput = tr.querySelector('.item-price');
-                if (priceInput) priceInput.value = Math.round(price);
+                if (priceInput && price > 0) priceInput.value = Math.round(price);
                 const idx = tr.id.replace('row_', '');
                 calculateSubtotal(idx);
             }
@@ -312,7 +352,7 @@
     document.addEventListener('DOMContentLoaded', function() {
         if (existingItems && existingItems.length > 0) {
             existingItems.forEach(it => {
-                addRowItem(it.master_product_id, it.quantity, it.unit_price);
+                addRowItem(it);
             });
         } else {
             addRowItem();
